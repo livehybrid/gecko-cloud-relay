@@ -1,0 +1,64 @@
+# Optional: publish the dashboard on an internal hostname, behind Traefik.
+#
+# Deploy this as a SECOND stack, alongside deploy/portainer-stack.yml. It is
+# deliberately separate: the relay itself must stay on the host network, and
+# nothing about it may be routed, load balanced or rewritten. This stack does
+# not touch any of that. It only forwards TCP 8080, the read-and-drive web page,
+# from an overlay Traefik can see to the host the relay actually runs on.
+#
+# Why a socat hop rather than labels on the relay itself. Traefik discovers
+# swarm services by their address on a network it shares. A service on the host
+# network has no such address, so it cannot be discovered at all. This proxy is
+# an ordinary overlay service, so it can be, and it happens to answer by passing
+# the bytes along.
+#
+# Set these when you deploy, as stack environment variables:
+#
+#   RELAY_ADDR   the LAN address of the node running the relay, e.g. 192.168.0.55
+#                Not a hostname the container might resolve differently, and not
+#                127.0.0.1, which would be this container's own loopback.
+#   DASH_HOST    the name you want it on, e.g. spa.internal.example.com
+#   TRAEFIK_NET  the overlay Traefik is attached to, if not traefik_default
+#
+# Keep it internal. The dashboard has no authentication and its tiles are
+# buttons, so anyone who can load the page can turn the pumps on. Point the name
+# at a private address in your own DNS and leave it off any public route. If it
+# has to be reachable from further away, put a VPN or an auth middleware in front
+# of it rather than exposing this directly.
+
+services:
+  dashboard-proxy:
+    image: alpine/socat:latest
+    # One process per connection, and the port released immediately on exit so a
+    # redeploy does not have to wait out TIME_WAIT.
+    command:
+      - "TCP-LISTEN:8080,fork,reuseaddr"
+      - "TCP:${RELAY_ADDR:-192.168.0.55}:8080"
+    networks:
+      - traefik
+    deploy:
+      mode: replicated
+      replicas: 1
+      labels:
+        - "traefik.enable=true"
+        - "traefik.http.routers.gecko-relay.rule=Host(`${DASH_HOST:-spa.internal.example.com}`)"
+        - "traefik.http.routers.gecko-relay.entrypoints=websecure"
+        - "traefik.http.routers.gecko-relay.tls=true"
+        - "traefik.http.routers.gecko-relay.service=gecko-relay"
+        - "traefik.http.services.gecko-relay.loadbalancer.server.port=8080"
+      restart_policy:
+        condition: any
+        delay: 10s
+      resources:
+        limits:
+          memory: 32M
+    logging:
+      driver: json-file
+      options:
+        max-size: "1m"
+        max-file: "2"
+
+networks:
+  traefik:
+    external: true
+    name: ${TRAEFIK_NET:-traefik_default}

@@ -368,6 +368,30 @@ The set point is clamped to 15-40 °C. That write goes straight into the pack's
 status block, and there is no reason to find out what the pack does with a
 value outside its own range.
 
+### Putting the dashboard on a hostname
+
+`deploy/traefik-dashboard.yml` is an optional second stack that publishes the
+dashboard through Traefik on a name of your choosing, with TLS, while the relay
+itself stays exactly where it is.
+
+It has to be a separate service rather than a label on the relay, because
+Traefik finds swarm services by their address on a network it shares, and a
+service on the host network does not have one. So the stack runs a socat hop on
+the overlay, forwarding TCP 8080 to the node the relay runs on, and Traefik
+routes to that. Nothing about the UDP path is touched, which is the point: it is
+the one thing that must not be proxied.
+
+```
+RELAY_ADDR=192.168.0.55            the LAN address of the node running the relay
+DASH_HOST=spa.internal.example.com the name you want it on
+TRAEFIK_NET=traefik_default        the overlay Traefik is attached to
+```
+
+Point that name at your reverse proxy in your own DNS and keep it internal. The
+dashboard has no authentication and its tiles are buttons, so anyone who can
+load the page can run the pumps. If you want it from further away, a VPN or an
+auth middleware in front is the way, not a public route.
+
 ---
 
 ## Testing without hardware
@@ -415,7 +439,8 @@ tests/
 tools/
   pihole_dns.py  point the Gecko hostnames at the relay, on every Pi-hole
 deploy/
-  portainer-stack.yml
+  portainer-stack.yml     the relay, on the host network
+  traefik-dashboard.yml   optional, puts the dashboard on a hostname
 docs/
   intouch2-protocol.md
 ```
